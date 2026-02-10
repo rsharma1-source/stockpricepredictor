@@ -1,0 +1,12 @@
+pandas
+numpy
+yfinance
+tensorflow
+joblib
+vaderSentiment
+GoogleNews
+dateparser
+fastapi
+uvicorn
+pydantic
+nest_asyncio
