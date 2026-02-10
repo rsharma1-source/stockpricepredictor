@@ -1,7 +1,7 @@
 import pandas as pd
 import numpy as np
-import datetime as datetime
-import yfinance as yf
+import datetime
+# Removed yfinance as yf
 import tensorflow as tf
 from tensorflow.keras.models import load_model
 import joblib
@@ -14,8 +14,9 @@ import uvicorn
 import os # Import os for environment variable
 
 # Define paths for the model and scaler
-MODEL_PATH = "https://drive.google.com/drive/folders/1XYJpUR6xIGCJDgZMKSG-2wGHqCQlmZpg/cnn_lstm_model.h5"
-SCALER_PATH = "https://drive.google.com/drive/folders/1XYJpUR6xIGCJDgZMKSG-2wGHqCQlmZpg/scaler.pkl"
+MODEL_PATH = "models/cnn_lstm_model.h5"
+SCALER_PATH = "models/scaler.pkl"
+HISTORICAL_DATA_PATH = "models/historical_data.csv" # New path for static historical data
 
 # Re-define LOOK_BACK and features, must be consistent with training
 LOOK_BACK = 10
@@ -46,40 +47,32 @@ def predict_stock_price(ticker, prediction_date, open_price):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to load model or scaler: {e}")
 
-    # 1. Fetch historical data up to the day BEFORE prediction_date
+    # 1. Load historical data from a pre-saved CSV up to the day BEFORE prediction_date
     end_data_fetch_date = prediction_date - datetime.timedelta(days=1)
     start_data_fetch_date = end_data_fetch_date - datetime.timedelta(days=LOOK_BACK + 30) # Fetch enough data for look-back and MAs
 
     try:
-        historical_data = yf.download(ticker, start=start_data_fetch_date.strftime('%Y-%m-%d'), end=end_data_fetch_date.strftime('%Y-%m-%d'), progress=False)
+        all_historical_data = pd.read_csv(HISTORICAL_DATA_PATH)
+        all_historical_data['Date'] = pd.to_datetime(all_historical_data['Date']).dt.date # Ensure 'Date' column is datetime.date
+        
+        # Filter for the specific ticker and date range
+        historical_data = all_historical_data[
+            (all_historical_data['company'] == ticker) &
+            (all_historical_data['Date'] >= start_data_fetch_date) &
+            (all_historical_data['Date'] <= end_data_fetch_date)
+        ].copy() # .copy() to avoid SettingWithCopyWarning
+
+        if historical_data.empty:
+            raise HTTPException(status_code=404, detail=f"No historical data found for {ticker} in the specified range from pre-loaded data.")
+
+        historical_data = historical_data.sort_values(by='Date').reset_index(drop=True)
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch historical data from Yahoo Finance: {e}")
-
-    if historical_data.empty:
-        raise HTTPException(status_code=404, detail=f"No historical data found for {ticker} in the specified range up to {end_data_fetch_date}.")
-
-    historical_data.reset_index(inplace=True)
-
-    cleaned_columns = []
-    for col in historical_data.columns:
-        if isinstance(col, tuple):
-            cleaned_columns.append(col[0])
-        else:
-            cleaned_columns.append(col)
-    historical_data.columns = cleaned_columns
-
-    if 'Date' in historical_data.columns:
-        historical_data.rename(columns={'Date': 'date'}, inplace=True)
-
-    if 'date' not in historical_data.columns:
-        raise HTTPException(status_code=500, detail=f"Internal error: 'date' column not found in historical data for {ticker}.")
-
-    historical_data['date'] = pd.to_datetime(historical_data['date']).dt.date
-    historical_data['company'] = ticker
+        raise HTTPException(status_code=500, detail=f"Failed to load or process historical data from '{HISTORICAL_DATA_PATH}': {e}")
 
     # 2. Fetch Google News sentiment for the relevant period
     # Fetch news for the prediction_date and a few days before for rolling sentiment
-    news_fetch_start = historical_data['date'].max() - datetime.timedelta(days=7) # Look back a week from last historical date
+    news_fetch_start = historical_data['Date'].max() - datetime.timedelta(days=7) # Look back a week from last historical date
     news_fetch_end = prediction_date
 
     try:
@@ -112,7 +105,7 @@ def predict_stock_price(ticker, prediction_date, open_price):
     # 3. Prepare the new data point for prediction_date
     last_known_data = historical_data.iloc[-1]
     new_data_point = {
-        'date': prediction_date,
+        'Date': prediction_date, # Use 'Date' to match historical_data column name
         'company': ticker,
         'Open': open_price,
         'High': open_price, # Use open_price as placeholder for High/Low for prediction day
@@ -126,8 +119,10 @@ def predict_stock_price(ticker, prediction_date, open_price):
     full_data = pd.concat([historical_data, new_data_point_df], ignore_index=True)
 
     # Merge news sentiment into the full_data
-    full_data = pd.merge(full_data, daily_news_sentiment_pred, on=['company', 'date'], how='left')
+    full_data = pd.merge(full_data, daily_news_sentiment_pred, left_on=['company', 'Date'], right_on=['company', 'date'], how='left')
     full_data['avg_news_sentiment'] = full_data['avg_news_sentiment'].ffill().fillna(0)
+    full_data.drop(columns=['date'], inplace=True) # Drop duplicate date column from merge
+    full_data.rename(columns={'Date': 'date'}, inplace=True) # Rename 'Date' back to 'date' for consistency with features list
 
     # 4. Feature Engineering on the full_data (including the new data point)
     if 'Close' not in full_data.columns or 'Open' not in full_data.columns or 'Volume' not in full_data.columns:
@@ -190,7 +185,7 @@ async def predict_stock(request_data: RequestModel):
         if predicted_price_value is None:
             raise HTTPException(status_code=500, detail="Prediction failed due to an unknown error.")
 
-        return {"ticker": ticker, "prediction_date": request_data.prediction_date, "predicted_close_price": predicted_price_value}
+        return {"ticker": ticker, "prediction_date": request_data.prediction_date, "predicted_close_price": float(predicted_price_value)}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid date format or open price: {e}. Please use YYYY-MM-DD for date and a number for open price.")
     except HTTPException as e:
