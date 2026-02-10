@@ -15,8 +15,8 @@ import uvicorn
 import os # Import os for environment variable
 
 # Define paths for the model and scaler
-MODEL_PATH = "models/cnn_lstm_model.h5"
-SCALER_PATH = "models/scaler.pkl"
+MODEL_PATH = "https://drive.google.com/drive/folders/1XYJpUR6xIGCJDgZMKSG-2wGHqCQlmZpg/cnn_lstm_model.h5"
+SCALER_PATH = "https://drive.google.com/drive/folders/1XYJpUR6xIGCJDgZMKSG-2wGHqCQlmZpg/scaler.pkl"
 
 # Re-define LOOK_BACK and features, must be consistent with training
 LOOK_BACK = 10
