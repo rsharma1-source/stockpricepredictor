@@ -1,6 +1,6 @@
 import pandas as pd
 import numpy as np
-import datetime
+import datetime as datetime
 import yfinance as yf
 import tensorflow as tf
 from tensorflow.keras.models import load_model
